@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>BTC/USDT Signal + Filter + Exit</title>
+<style>
+  body { font-family: Arial, sans-serif; background:#0f172a; color:#e2e8f0; margin:0; padding:16px; }
+  h1 { font-size:18px; text-align:center; }
+  .card { background:#1e293b; border-radius:12px; padding:14px; margin-bottom:12px; }
+  label { display:block; font-size:13px; margin:8px 0 2px; color:#94a3b8; }
+  input, select { width:100%; padding:10px; border-radius:8px; border:1px solid #334155;
+          background:#0f172a; color:#e2e8f0; font-size:14px; box-sizing:border-box; }
+  button { width:100%; padding:12px; margin-top:10px; border:none; border-radius:10px;
+           background:#f7931a; color:#fff; font-size:15px; font-weight:bold; }
+  button.stop { background:#dc2626; }
+  .signal { text-align:center; font-size:22px; font-weight:bold; padding:12px; border-radius:10px; margin-top:8px; }
+  .buy { background:#166534; color:#86efac; }
+  .sell { background:#7f1d1d; color:#fca5a5; }
+  .wait { background:#334155; color:#cbd5e1; }
+  .exit { background:#7c2d12; color:#fdba74; }
+  .row { display:flex; justify-content:space-between; padding:8px 0; border-bottom:1px solid #334155; }
+  .row:last-child { border-bottom:none; }
+  .label { color:#94a3b8; }
+  .val { font-weight:bold; font-size:15px; }
+  .note { font-size:12px; color:#94a3b8; text-align:center; margin-top:8px; }
+  .status { font-size:12px; color:#fbbf24; text-align:center; margin-top:6px; word-break:break-all; }
+  .log { font-size:12px; color:#cbd5e1; background:#0f172a; border-radius:8px;
+         padding:8px; max-height:140px; overflow-y:auto; margin-top:8px; }
+  #chartWrap { position:relative; width:100%; height:340px; }
+  #chart { width:100%; height:340px; display:block; }
+  .legend { font-size:12px; color:#94a3b8; margin-top:6px; text-align:center; }
+  .legend span { margin:0 6px; }
+  .live { font-size:13px; text-align:center; margin-top:6px; color:#22c55e; font-weight:bold; }
+  .exitBox { margin-top:10px; padding:10px; border-radius:10px; background:#1e293b; border:1px solid #7c2d12; }
+  .exitTitle { font-size:14px; font-weight:bold; color:#fdba74; margin-bottom:6px; }
+</style>
+</head>
+<body>
+
+<h1>₿ BTC/USDT Signal + Filter + Exit</h1>
+
+<div class="card">
+  <label>Interval (กราฟ/EMA)</label>
+  <select id="interval">
+    <option value="1m" selected>1 นาที</option>
+    <option value="5m">5 นาที</option>
+    <option value="15m">15 นาที</option>
+    <option value="1h">1 ชั่วโมง</option>
+    <option value="4h">4 ชั่วโมง</option>
+    <option value="1d">1 วัน</option>
+  </select>
+
+  <label>EMA เร็ว</label><input id="fastLen" type="number" value="10">
+  <label>EMA ช้า</label><input id="slowLen" type="number" value="30">
+  <label>TP (points)</label><input id="tpPts" type="number" value="500">
+  <label>SL (points)</label><input id="slPts" type="number" value="300">
+  <label>ทศนิยมราคา (Digits)</label><input id="digits" type="number" value="2">
+
+  <label>ตัวกรอง: ราคาต้องเกิน EMA อย่างน้อย (points)</label>
+  <input id="minDist" type="number" value="200">
+  <label>ตัวกรอง: RSI ต้องมากกว่า (Buy)</label>
+  <input id="rsiBuy" type="number" value="50">
+  <label>ตัวกรอง: RSI ต้องน้อยกว่า (Sell)</label>
+  <input id="rsiSell" type="number" value="50">
+
+  <button id="startBtn" onclick="start()">▶ เริ่มอัตโนมัติ</button>
+  <button id="stopBtn" class="stop" onclick="stop()" style="display:none;">■ หยุด</button>
+  <button onclick="fetchData()" style="background:#3b82f6;">🔄 ดึงข้อมูลครั้งเดียว</button>
+
+  <div id="status" class="status">ยังไม่เริ่ม</div>
+  <div id="live" class="live"></div>
+</div>
+
+<div class="card">
+  <div id="chartWrap"><canvas id="chart"></canvas></div>
+  <div class="legend">
+    <span style="color:#f59e0b;">━ EMA เร็ว</span>
+    <span style="color:#3b82f6;">━ EMA ช้า</span>
+    <span style="color:#22c55e;">▲ ขึ้น</span>
+    <span style="color:#ef4444;">▼ ลง</span>
+  </div>
+</div>
+
+<div class="card">
+  <div id="signal" class="signal wait">⏳ รอสัญญาณ...</div>
+  <div id="result" style="display:none; margin-top:12px;">
+    <div class="row"><span class="label">ทิศทาง</span><span class="val" id="dir"></span></div>
+    <div class="row"><span class="label">ราคาปัจจุบัน</span><span class="val" id="price"></span></div>
+    <div class="row"><span class="label">จุดเข้า</span><span class="val" id="entry"></span></div>
+    <div class="row"><span class="label">Take Profit</span><span class="val" id="tp"></span></div>
+    <div class="row"><span class="label">Stop Loss</span><span class="val" id="sl"></span></div>
+    <div class="row"><span class="label">EMA เร็ว</span><span class="val" id="emaFast"></span></div>
+    <div class="row"><span class="label">EMA ช้า</span><span class="val" id="emaSlow"></span></div>
+    <div class="row"><span class="label">RSI</span><span class="val" id="rsi"></span></div>
+    <div class="row"><span class="label">ระยะห่างจาก EMA</span><span class="val" id="dist"></span></div>
+  </div>
+
+  <div id="exitBox" class="exitBox" style="display:none;">
+    <div class="exitTitle">🚪 จุดปิดออเดอร์</div>
+    <div class="row"><span class="label">ปิดเมื่อถึง TP</span><span class="val" id="exitTp"></span></div>
+    <div class="row"><span class="label">ปิดเมื่อถึง SL</span><span class="val" id="exitSl"></span></div>
+    <div class="row"><span class="label">ปิดเมื่อสัญญาณกลับตัว</span><span class="val" id="exitRev"></span></div>
+  </div>
+</div>
+
+<div class="card">
+  <div class="label">บันทึกสัญญาณ</div>
+  <div id="log" class="log">—</div>
+</div>
+
+<p class="note">⚠️ ตัวบอกสัญญาณเท่านั้น ไม่ส่งคำสั่งซื้อขาย</p>
+
+<script>
+let timer = null;
+let fastTimer = null;
+let lastSignal = null;
+let lastLog = [];
+let lastCandles = null, lastFast = null, lastSlow = null, lastRsi = null;
+let activeTrade = null; // { direction, entry, tp, sl }
+
+function calcEMA(values, period) {
+  const k = 2 / (period + 1);
+  let ema = values[0];
+  const out = [ema];
+  for (let i = 1; i < values.length; i++) {
+    ema = values[i] * k + ema * (1 - k);
+    out.push(ema);
+  }
+  return out;
+}
+
+function calcRSI(values, period = 14) {
+  if (values.length < period + 1) return 50;
+  let gains = 0, losses = 0;
+  for (let i = 1; i <= period; i++) {
+    const diff = values[i] - values[i - 1];
+    if (diff >= 0) gains += diff; else losses -= diff;
+  }
+  let avgGain = gains / period;
+  let avgLoss = losses / period;
+  for (let i = period + 1; i < values.length; i++) {
+    const diff = values[i] - values[i - 1];
+    const gain = diff > 0 ? diff : 0;
+    const loss = diff < 0 ? -diff : 0;
+    avgGain = (avgGain * (period - 1) + gain) / period;
+    avgLoss = (avgLoss * (period - 1) + loss) / period;
+  }
+  if (avgLoss === 0) return 100;
+  const rs = avgGain / avgLoss;
+  return 100 - 100 / (1 + rs);
+}
+
+function beep() {
+  try {
+    const ctx = new (window.AudioContext || window.webkitAudioContext)();
+    const o = ctx.createOscillator();
+    const g = ctx.createGain();
+    o.connect(g); g.connect(ctx.destination);
+    o.frequency.value = 880;
+    g.gain.setValueAtTime(0.2, ctx.currentTime);
+    g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.4);
+    o.start(); o.stop(ctx.currentTime + 0.4);
+  } catch (e) {}
+}
+
+function addLog(text) {
+  lastLog.unshift(new Date().toLocaleTimeString('th-TH') + ' — ' + text);
+  lastLog = lastLog.slice(0, 20);
+  document.getElementById('log').innerHTML = lastLog.join('<br>');
+}
+
+function notify(title, body) {
+  if ('Notification' in window && Notification.permission === 'granted') {
+    new Notification(title, { body });
+  }
+}
+
+function drawChart(candles, fastEMA, slowEMA) {
+  const canvas = document.getElementById('chart');
+  const wrap = document.getElementById('chartWrap');
+  const dpr = window.devicePixelRatio || 1;
+  const w = wrap.clientWidth;
+  const h = wrap.clientHeight;
+  canvas.width = w * dpr;
+  canvas.height = h * dpr;
+  canvas.style.width = w + 'px';
+  canvas.style.height = h + 'px';
+
+  const ctx = canvas.getContext('2d');
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, w, h);
+  if (!candles || candles.length === 0) return;
+
+  const padL = 10, padR = 60, padT = 10, padB = 20;
+  const plotW = w - padL - padR;
+  const plotH = h - padT - padB;
+
+  let minP = Infinity, maxP = -Infinity;
+  candles.forEach(c => {
+    if (c.low < minP) minP = c.low;
+    if (c.high > maxP) maxP = c.high;
+  });
+  fastEMA.forEach(v => { if (v < minP) minP = v; if (v > maxP) maxP = v; });
+  slowEMA.forEach(v => { if (v < minP) minP = v; if (v > maxP) maxP = v; });
+
+  const range = maxP - minP || 1;
+  const xOf = i => padL + (i / (candles.length - 1)) * plotW;
+  const yOf = p => padT + (1 - (p - minP) / range) * plotH;
+
+  ctx.strokeStyle = '#1e293b';
+  ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) {
+    const y = padT + (i / 4) * plotH;
+    ctx.beginPath();
+    ctx.moveTo(padL, y);
+    ctx.lineTo(padL + plotW, y);
+    ctx.stroke();
+    const price = maxP - (i / 4) * range;
+    ctx.fillStyle = '#64748b';
+    ctx.font = '10px Arial';
+    ctx.fillText(price.toFixed(2), padL + plotW + 4, y + 3);
+  }
+
+  const cw = Math.max(2, plotW / candles.length * 0.7);
+  candles.forEach((c, i) => {
+    const x = xOf(i);
+    const yO = yOf(c.open);
+    const yC = yOf(c.close);
+    const yH = yOf(c.high);
+    const yL = yOf(c.low);
+    const up = c.close >= c.open;
+    ctx.strokeStyle = up ? '#22c55e' : '#ef4444';
+    ctx.fillStyle = up ? '#22c55e' : '#ef4444';
+    ctx.beginPath();
+    ctx.moveTo(x, yH);
+    ctx.lineTo(x, yL);
+    ctx.stroke();
+    const top = Math.min(yO, yC);
+    const bot = Math.max(yO, yC);
+    ctx.fillRect(x - cw / 2, top, cw, Math.max(1, bot - top));
+  });
+
+  ctx.strokeStyle = '#f59e0b';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  fastEMA.forEach((v, i) => {
+    const x = xOf(i), y = yOf(v);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  ctx.strokeStyle = '#3b82f6';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  slowEMA.forEach((v, i) => {
+    const x = xOf(i), y = yOf(v);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  // วาดเส้น TP/SL ของออเดอร์ที่เปิดอยู่
+  if (activeTrade) {
+    const yTp = yOf(activeTrade.tp);
+    const ySl = yOf(activeTrade.sl);
+    ctx.setLineDash([6, 4]);
+    ctx.strokeStyle = '#22c55e';
+    ctx.beginPath(); ctx.moveTo(padL, yTp); ctx.lineTo(padL + plotW, yTp); ctx.stroke();
+    ctx.strokeStyle = '#ef4444';
+    ctx.beginPath(); ctx.moveTo(padL, ySl); ctx.lineTo(padL + plotW, ySl); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+function showExit(trade) {
+  const digits = parseInt(document.getElementById('digits').value);
+  document.getElementById('exitBox').style.display = 'block';
+  document.getElementById('exitTp').textContent = trade.tp.toFixed(digits);
+  document.getElementById('exitSl').textContent = trade.sl.toFixed(digits);
+  document.getElementById('exitRev').textContent =
+    trade.direction === 'BUY'
+      ? 'ราคาต่ำกว่า EMA เร็ว (' + lastFast[lastFast.length-1].toFixed(2) + ')'
+      : 'ราคาสูงกว่า EMA เร็ว (' + lastFast[lastFast.length-1].toFixed(2) + ')';
+}
+
+function closeTrade(reason, price) {
+  if (!activeTrade) return;
+  const digits = parseInt(document.getElementById('digits').value);
+  const msg = '🚪 ปิดออเดอร์ ' + activeTrade.direction + ' เพราะ ' + reason + ' @ ' + price.toFixed(digits);
+  addLog(msg);
+  beep();
+  notify('ปิดออเดอร์', activeTrade.direction + ' ' + reason + ' @ ' + price.toFixed(digits));
+  activeTrade = null;
+  document.getElementById('exitBox').style.display = 'none';
+  const sigEl = document.getElementById('signal');
+  sigEl.className = 'signal exit';
+  sigEl.textContent = '🚪 ปิดออเดอร์: ' + reason;
+}
+
+function checkExit(price) {
+  if (!activeTrade) return;
+  const digits = parseInt(document.getElementById('digits').value);
+  if (activeTrade.direction === 'BUY') {
+    if (price >= activeTrade.tp) { closeTrade('ถึง TP', price); return; }
+    if (price <= activeTrade.sl) { closeTrade('ถึง SL', price); return; }
+    if (lastFast && price < lastFast[lastFast.length - 1]) {
+      closeTrade('สัญญาณกลับตัว (ราคาต่ำกว่า EMA เร็ว)', price);
+    }
+  } else {
+    if (price <= activeTrade.tp) { closeTrade('ถึง TP', price); return; }
+    if (price >= activeTrade.sl) { closeTrade('ถึง SL', price); return; }
+    if (lastFast && price > lastFast[lastFast.length - 1]) {
+      closeTrade('สัญญาณกลับตัว (ราคาสูงกว่า EMA เร็ว)', price);
+    }
+  }
+}
+
+function openTrade(direction, price, fastCur, slowCur, source) {
+  const digits = parseInt(document.getElementById('digits').value);
+  const point = 1 / Math.pow(10, digits);
+  const TP_PTS = parseInt(document.getElementById('tpPts').value);
+  const SL_PTS = parseInt(document.getElementById('slPts').value);
+
+  let entry = price;
+  let tp, sl;
+  if (direction === 'BUY') {
+    tp = entry + TP_PTS * point;
+    sl = entry - SL_PTS * point;
+  } else {
+    tp = entry - TP_PTS * point;
+    sl = entry + SL_PTS * point;
+  }
+
+  activeTrade = { direction, entry, tp, sl };
+
+  const sigEl = document.getElementById('signal');
+  sigEl.className = 'signal ' + (direction === 'BUY' ? 'buy' : 'sell');
+  sigEl.textContent = (direction === 'BUY' ? '🟢 สัญญาณ BUY' : '🔴 สัญญาณ SELL') +
+                      (source === 'fast' ? ' ⚡' : '');
+
+  document.getElementById('dir').textContent = direction;
+  document.getElementById('entry').textContent = entry.toFixed(digits);
+  document.getElementById('tp').textContent = tp.toFixed(digits);
+  document.getElementById('sl').textContent = sl.toFixed(digits);
+  document.getElementById('emaFast').textContent = fastCur.toFixed(2);
+  document.getElementById('emaSlow').textContent = slowCur.toFixed(2);
+  document.getElementById('result').style.display = 'block';
+  showExit(activeTrade);
+
+  lastSignal = direction;
+  beep();
+  notify('BTC/USDT: ' + direction,
+    { body: 'จุดเข้า ' + entry.toFixed(digits) + ' | TP ' + tp.toFixed(digits) + ' | SL ' + sl.toFixed(digits) });
+  addLog((source === 'fast' ? '⚡ FAST ' : '') + direction + ' @ ' + entry.toFixed(digits) +
+         ' TP ' + tp.toFixed(digits) + ' SL ' + sl.toFixed(digits));
+}
+
+function evaluateSignal(price, fastCur, slowCur, rsi, source) {
+  const digits = parseInt(document.getElementById('digits').value);
+  const point = 1 / Math.pow(10, digits);
+  const minDistPts = parseInt(document.getElementById('minDist').value);
+  const minDist = minDistPts * point;
+  const rsiBuy = parseFloat(document.getElementById('rsiBuy').value);
+  const rsiSell = parseFloat(document.getElementById('rsiSell').value);
+
+  document.getElementById('rsi').textContent = rsi.toFixed(1);
+  document.getElementById('dist').textContent = ((price - fastCur) / point).toFixed(0) + ' pts';
+
+  // ถ้ามีออเดอร์เปิดอยู่ ตรวจว่าถึงจุดปิดหรือยัง
+  if (activeTrade) {
+    checkExit(price);
+    return;
+  }
+
+  let direction = null;
+  const dist = price - fastCur;
+
+  // Buy: ราคาเกิน EMA เร็ว + EMA เร็วเหนือ EMA ช้า + ระยะเกิน minDist + RSI > rsiBuy
+  if (price > fastCur && fastCur > slowCur && dist >= minDist && rsi > rsiBuy) {
+    direction = 'BUY';
+  }
+  // Sell: ราคาต่ำกว่า EMA เร็ว + EMA เร็วใต้ EMA ช้า + ระยะเกิน minDist + RSI < rsiSell
+  else if (price < fastCur && fastCur < slowCur && -dist >= minDist && rsi < rsiSell) {
+    direction = 'SELL';
+  }
+
+  if (direction) {
+    openTrade(direction, price, fastCur, slowCur, source);
+  } else {
+    const sigEl = document.getElementById('signal');
+    if (lastSignal === null) {
+      sigEl.className = 'signal wait';
+      sigEl.textContent = '⏳ รอสัญญาณ (ยังไม่ผ่านตัวกรอง)';
+    }
+  }
+}
+
+async function fetchData() {
+  const statusEl = document.getElementById('status');
+  statusEl.textContent = '⏳ กำลังดึงข้อมูล...';
+
+  const interval = document.getElementById('interval').value;
+  const url = `https://api.binance.com/api/v3/klines?symbol=BTCUSDT&interval=${interval}&limit=100`;
+
+  let data;
+  try {
+    const res = await fetch(url);
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    data = await res.json();
+  } catch (e) {
+    statusEl.textContent = '❌ เชื่อมต่อไม่สำเร็จ: ' + e.message;
+    return;
+  }
+
+  if (!Array.isArray(data) || data.length === 0) {
+    statusEl.textContent = '❌ ข้อมูลว่าง';
+    return;
+  }
+
+  const candles = data.map(c => ({
+    time: Math.floor(c[0] / 1000),
+    open: parseFloat(c[1]),
+    high: parseFloat(c[2]),
+    low: parseFloat(c[3]),
+    close: parseFloat(c[4]),
+  }));
+
+  const closes = candles.map(c => c.close);
+  const latestClose = closes[closes.length - 1];
+
+  const fastLen = parseInt(document.getElementById('fastLen').value);
+  const slowLen = parseInt(document.getElementById('slowLen').value);
+  const fastEMA = calcEMA(closes, fastLen);
+  const slowEMA = calcEMA(closes, slowLen);
+  const rsi = calcRSI(closes, 14);
+
+  lastCandles = candles;
+  lastFast = fastEMA;
+  lastSlow = slowEMA;
+  lastRsi = rsi;
+
+  drawChart(candles, fastEMA, slowEMA);
+
+  const fastCur = fastEMA[fastEMA.length - 1];
+  const slowCur = slowEMA[slowEMA.length - 1];
+  const digits = parseInt(document.getElementById('digits').value);
+
+  document.getElementById('price').textContent = latestClose.toFixed(digits);
+  document.getElementById('emaFast').textContent = fastCur.toFixed(2);
+  document.getElementById('emaSlow').textContent = slowCur.toFixed(2);
+
+  evaluateSignal(latestClose, fastCur, slowCur, rsi, 'bar');
+
+  statusEl.textContent = '✅ อัปเดตกราฟ ' + new Date().toLocaleTimeString('th-TH');
+}
+
+async function checkPriceFast() {
+  if (!lastFast || !lastSlow || !lastRsi) return;
+  try {
+    const res = await fetch('https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT');
+    if (!res.ok) return;
+    const d = await res.json();
+    const price = parseFloat(d.price);
+    const digits = parseInt(document.getElementById('digits').value);
+
+    document.getElementById('live').textContent = '⚡ ราคา real-time: ' + price.toFixed(digits);
+
+    const fastCur = lastFast[lastFast.length - 1];
+    const slowCur = lastSlow[lastSlow.length - 1];
+
+    evaluateSignal(price, fastCur, slowCur, lastRsi, 'fast');
+  } catch (e) {}
+}
+
+function start() {
+  document.getElementById('startBtn').style.display = 'none';
+  document.getElementById('stopBtn').style.display = 'block';
+  if ('Notification' in window && Notification.permission === 'default') {
+    Notification.requestPermission();
+  }
+  fetchData();
+  timer = setInterval(fetchData, 60000);
+  fastTimer = setInterval(checkPriceFast, 3000);
+}
+
+function stop() {
+  if (timer) clearInterval(timer);
+  if (fastTimer) clearInterval(fastTimer);
+  document.getElementById('startBtn').style.display = 'block';
+  document.getElementById('stopBtn').style.display = 'none';
+  document.getElementById('status').textContent = '⏹ หยุดแล้ว';
+  document.getElementById('live').textContent = '';
+}
+
+window.addEventListener('resize', () => {
+  if (lastCandles) drawChart(lastCandles, lastFast, lastSlow);
+});
+</script>
+</body>
+</html>
